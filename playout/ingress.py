@@ -124,6 +124,9 @@ def advance_queue(connection, seat, selected_request=None):
     delivered = []
     if selected_request is not None or not options['hold_ingress']:
         delivered = _deliver(connection, seat, selected_request)
+        if delivered:
+            from playout.dictations import refresh_deferral
+            refresh_deferral(connection, seat)
     played = []
     if not options['hold_play']:
         while True:
@@ -156,6 +159,8 @@ def handle_device_request(connection, request, seats):
         INSERT INTO incoming_deliveries (request_id, seat) VALUES (?, ?)
         ON CONFLICT (request_id) DO NOTHING
     ''', (use.request_id, use.seat))
+    from playout.dictations import refresh_deferral
+    refresh_deferral(connection, use.seat)
     advance_queue(connection, use.seat)
     terminal = get_terminal(connection, use)
     if terminal is None or report_is_held(connection, use.request_id):

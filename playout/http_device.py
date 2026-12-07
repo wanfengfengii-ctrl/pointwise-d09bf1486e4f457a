@@ -1,8 +1,13 @@
 import argparse
+import json
 from contextlib import closing
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
-from core import DomainError, JsonHandler, connect, name, query_name, read_seats, transaction
+from core import DomainError, JsonHandler, connect, name, object_value, query_name, read_seats, transaction
+from playout.dictations import (
+    initialize_device_dictations, install_dictation, read_dictation, start_dictation, submit_answer,
+)
 from playout.execution import TextVoice, initialize_voice
 from playout.ingress import (
     DeviceRequest, advance_queue, change_controls, ensure_seat, handle_device_request,
@@ -34,6 +39,8 @@ class DeviceRequestHandler(JsonHandler):
                 for request_id in available_report_ids(connection)
             ]
             return {'reports': reports}
+        if path == '/dictations':
+            return read_dictation(connection, query_name(query, 'dictation_id'))
         raise DomainError(404, 'route_not_found', path)
 
     def _post(self, connection, path, body):
@@ -58,18 +65,28 @@ class DeviceRequestHandler(JsonHandler):
             request_ids = [name(value, 'request_id') for value in values]
             acknowledge_reports(connection, request_ids)
             return {'request_ids': request_ids}
+        if path == '/dictations':
+            return install_dictation(connection, body, self.server.seats, self.server.policy)
+        if path == '/dictations/start':
+            return start_dictation(connection, body, self.server.seats)
+        if path == '/dictations/answer':
+            return submit_answer(connection, body, self.server.seats)
         raise DomainError(404, 'route_not_found', path)
 
 
-def create_device_server(db_path, seats, port=0):
+def create_device_server(db_path, seats, port=0, policy='defer'):
+    if policy not in ('defer', 'spoil'):
+        raise ValueError('policy must be defer or spoil')
     with closing(connect(db_path)) as connection, transaction(connection):
         initialize_ingress(connection)
         initialize_queue(connection)
         initialize_voice(connection)
         initialize_receipts(connection)
+        initialize_device_dictations(connection)
     server = ThreadingHTTPServer(('127.0.0.1', port), DeviceRequestHandler)
     server.db_path = db_path
     server.seats = frozenset(seats)
+    server.policy = policy
     return server
 
 
@@ -79,9 +96,14 @@ def main():
     parser.add_argument('--config', required=True)
     parser.add_argument('--port', type=int, default=8121)
     options = parser.parse_args()
-    with create_device_server(options.db, read_seats(options.config), options.port) as server:
+    configuration = object_value(
+        json.loads(Path(options.config).read_text(encoding='utf-8')), 'configuration'
+    )
+    policy = configuration.get('dictation_policy', 'defer')
+    if policy not in ('defer', 'spoil'):
+        raise DomainError(400, 'invalid_input', 'dictation_policy must be defer or spoil')
+    with create_device_server(options.db, read_seats(options.config), options.port, policy) as server:
         server.serve_forever()
-
 
 if __name__ == '__main__':
     main()

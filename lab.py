@@ -18,10 +18,12 @@ def load_example():
 
 
 class ClassroomLab:
-    def __init__(self, seats):
+    def __init__(self, seats, policy='defer'):
         self.seats = dict(seats)
+        self.policy = policy
         self.base = ExitStack()
-        self.servers = ExitStack()
+        self.device_stack = ExitStack()
+        self.teacher_stack = ExitStack()
 
     @staticmethod
     def _run(server, stack):
@@ -43,20 +45,39 @@ class ClassroomLab:
 
     def __exit__(self, *exc):
         try:
-            self.servers.close()
+            self.teacher_stack.close()
         finally:
-            self.base.close()
+            try:
+                self.device_stack.close()
+            finally:
+                self.base.close()
+
+    def _start_device(self):
+        device = create_device_server(
+            self.directory / 'voice.sqlite', self.seats, policy=self.policy
+        )
+        self.device_url = self._run(device, self.device_stack)
+
+    def _start_teacher(self):
+        teacher = create_teacher_server(
+            self.directory / 'teacher.sqlite', SeatDirectory(self.seats),
+            self.device_url, policy=self.policy,
+        )
+        self.teacher_url = self._run(teacher, self.teacher_stack)
 
     def restart(self):
-        self.servers.close()
-        with ExitStack() as opened:
-            device = create_device_server(self.directory / 'voice.sqlite', self.seats)
-            self.device_url = self._run(device, opened)
-            teacher = create_teacher_server(
-                self.directory / 'teacher.sqlite', SeatDirectory(self.seats), self.device_url
-            )
-            self.teacher_url = self._run(teacher, opened)
-            self.servers = opened.pop_all()
+        self.teacher_stack.close()
+        self.device_stack.close()
+        self.device_stack = ExitStack()
+        self.teacher_stack = ExitStack()
+        self._start_device()
+        self._start_teacher()
+
+    def restart_teacher(self):
+        """Stop and recreate only the teacher service; the device keeps serving."""
+        self.teacher_stack.close()
+        self.teacher_stack = ExitStack()
+        self._start_teacher()
 
     @staticmethod
     def _call(url, path, body=None, query=None, expect=200):
@@ -115,3 +136,21 @@ class ClassroomLab:
 
     def events(self, seat=None):
         return self.device('/events', query=None if seat is None else {'seat': seat})['events']
+
+    def install_dictation(self, body, *, expect=200):
+        return self.teacher('/dictations', body, expect=expect)
+
+    def start_dictation(self, body, *, expect=200):
+        return self.device('/dictations/start', body, expect=expect)
+
+    def answer_dictation(self, body, *, expect=200):
+        return self.device('/dictations/answer', body, expect=expect)
+
+    def collect_dictation(self, dictation_id, *, expect=200):
+        return self.teacher('/dictations/collect', {'dictation_id': dictation_id}, expect=expect)
+
+    def read_dictation(self, dictation_id, *, expect=200):
+        return self.teacher('/dictations', query={'dictation_id': dictation_id}, expect=expect)
+
+    def device_dictation(self, dictation_id, *, expect=200):
+        return self.device('/dictations', query={'dictation_id': dictation_id}, expect=expect)

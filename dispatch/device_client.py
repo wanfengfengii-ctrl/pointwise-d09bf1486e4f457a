@@ -1,6 +1,6 @@
 import json
 from urllib.error import URLError
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 from urllib.request import ProxyHandler, Request, build_opener
 
 from core import json_text
@@ -20,7 +20,9 @@ class DeviceClient:
         self.base_url = base_url.rstrip('/')
         self.timeout = timeout
 
-    def _request(self, path, body=None):
+    def _request(self, path, body=None, query=None):
+        if query:
+            path += '?' + urlencode(query)
         data = None if body is None else json_text(body).encode('utf-8')
         request = Request(self.base_url + path, data=data, headers={'Content-Type': 'application/json'})
         opener = build_opener(ProxyHandler({}))
@@ -53,3 +55,15 @@ class DeviceClient:
 
     def acknowledge(self, request_ids):
         self._request('/ack', {'request_ids': request_ids})
+
+    def install_dictation(self, body):
+        return self._request('/dictations', body)
+
+    def start_dictation(self, body):
+        return self._request('/dictations/start', body)
+
+    def answer_dictation(self, body):
+        return self._request('/dictations/answer', body)
+
+    def read_dictation(self, dictation_id):
+        return self._request('/dictations', query={'dictation_id': dictation_id})

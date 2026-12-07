@@ -12,6 +12,26 @@ def initialize_voice(connection):
             PRIMARY KEY (seat, sequence)
         )
     ''')
+    connection.execute('''
+        CREATE TABLE IF NOT EXISTS dictation_cue_events (
+            seat TEXT NOT NULL,
+            sequence INTEGER NOT NULL CHECK (sequence > 0),
+            dictation_id TEXT NOT NULL UNIQUE,
+            text TEXT NOT NULL,
+            PRIMARY KEY (seat, sequence)
+        )
+    ''')
+
+
+def next_voice_sequence(connection, seat):
+    row = connection.execute('''
+        SELECT COALESCE(MAX(sequence) + 1, 1) AS sequence FROM (
+            SELECT sequence FROM voice_events WHERE seat = ?
+            UNION ALL
+            SELECT sequence FROM dictation_cue_events WHERE seat = ?
+        )
+    ''', (seat, seat)).fetchone()
+    return row['sequence']
 
 
 class TextVoice:
@@ -19,21 +39,40 @@ class TextVoice:
         self.connection = connection
 
     def emit(self, use):
-        row = self.connection.execute('''
-            SELECT COALESCE(MAX(sequence) + 1, 1) AS sequence FROM voice_events WHERE seat = ?
-        ''', (use.seat,)).fetchone()
-        sequence = row['sequence']
+        sequence = next_voice_sequence(self.connection, use.seat)
         self.connection.execute('''
             INSERT INTO voice_events (seat, sequence, request_id, text) VALUES (?, ?, ?, ?)
         ''', (use.seat, sequence, use.request_id, use.text))
         return sequence
 
     def read_events(self, seat=None):
-        if seat is None:
-            rows = self.connection.execute('SELECT * FROM voice_events ORDER BY seat, sequence')
-        else:
-            rows = self.connection.execute('SELECT * FROM voice_events WHERE seat = ? ORDER BY sequence', (seat,))
-        return [dict(row) for row in rows]
+        parameters = []
+        where = ''
+        if seat is not None:
+            where = ' WHERE seat = ?'
+            parameters = [seat]
+        rows = self.connection.execute('''
+            SELECT seat, sequence, request_id, text, kind, dictation_id FROM (
+                SELECT seat, sequence, request_id, text, 'play' AS kind,
+                    NULL AS dictation_id FROM voice_events
+                UNION ALL
+                SELECT seat, sequence, NULL AS request_id, text, 'cue' AS kind,
+                    dictation_id FROM dictation_cue_events
+            )
+        ''' + where + ' ORDER BY seat, sequence', parameters).fetchall()
+        events = []
+        for row in rows:
+            if row['kind'] == 'cue':
+                events.append({
+                    'seat': row['seat'], 'sequence': row['sequence'],
+                    'dictation_id': row['dictation_id'], 'text': row['text'],
+                })
+            else:
+                events.append({
+                    'seat': row['seat'], 'sequence': row['sequence'],
+                    'request_id': row['request_id'], 'text': row['text'],
+                })
+        return events
 
 
 def play_next(connection, seat, load_use, hold_reply):
@@ -48,5 +87,7 @@ def play_next(connection, seat, load_use, hold_reply):
         sequence = TextVoice(connection).emit(use)
         record_play(connection, use, sequence, hold_reply)
         terminal = get_terminal(connection, use)
+        from playout.dictations import note_play
+        note_play(connection, use)
     close_pending_play(connection, use.request_id)
     return terminal
