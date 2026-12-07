@@ -1,0 +1,12 @@
+{
+  "seats": {"A": "普通话", "B": "粤语"},
+  "materials": [
+    {"phrase_id": "M2", "language": "普通话", "segment": 2, "text": "北坡"},
+    {"phrase_id": "M1", "language": "普通话", "segment": 1, "text": "早安"},
+    {"phrase_id": "C1", "language": "粤语", "segment": 1, "text": "請坐"},
+    {"phrase_id": "C2", "language": "粤语", "segment": 2, "text": "慢慢講"}
+  ],
+  "first_edition": {"edition_id": "R1", "seats": {"A": ["M1", "M2"], "B": ["C1", "C2"]}},
+  "later_material": {"phrase_id": "M3", "language": "普通话", "segment": 3, "text": "南坡"},
+  "later_edition": {"edition_id": "R2", "seats": {"A": ["M3", "M1"], "B": ["C2", "C1"]}}
+}

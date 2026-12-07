@@ -1,0 +1,1 @@
+"""Normal classroom regression suite."""
